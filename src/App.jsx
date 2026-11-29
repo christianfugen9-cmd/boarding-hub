@@ -1,4 +1,5 @@
-import { lazy, Suspense } from 'react'
+import { Suspense } from 'react'
+import { ErrorBoundary, lazyWithReload as lazy } from './components/ErrorBoundary'
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { Compass } from 'lucide-react'
 import { useAuth, dashboardPath } from './context/AuthContext'
@@ -49,6 +50,7 @@ export default function App() {
     <>
       <OfflineBanner />
       <DemoBanner />
+      <ErrorBoundary>
       <Suspense fallback={<PageLoader />}>
         <Routes>
           <Route element={<PublicLayout />}>
@@ -91,6 +93,7 @@ export default function App() {
           </Route>
         </Routes>
       </Suspense>
+      </ErrorBoundary>
       <UpdatePrompt />
     </>
   )
