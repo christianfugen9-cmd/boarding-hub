@@ -1,0 +1,39 @@
+{
+  "name": "boarding-hub",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Boarding Hub — Find. Stay. Live Better. Boarding house finder and management PWA.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "icons": "node scripts/generate-icons.mjs",
+    "seed:sql": "node scripts/generate-seed.mjs",
+    "test:db": "npm run seed:sql && node scripts/test-db.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.119.2",
+    "lucide-react": "^1.84.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@eslint/js": "^10.0.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-react": "^6.3.0",
+    "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.8",
+    "globals": "^17.14.0",
+    "sharp": "^0.35.6",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.0",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.2"
+  }
+}
