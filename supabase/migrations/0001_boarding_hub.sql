@@ -584,6 +584,12 @@ begin
     'activeTenancies', (select count(*) from tenancies where status = 'active'));
 end $$;
 
+-- RLS helper functions must be executable by API roles (explicit, in case the project
+-- was created without automatic API grants)
+grant usage on schema public to anon, authenticated;
+grant execute on function public.my_role(), public.is_admin(), public.owns_property(uuid),
+  public.is_tenant_of_property(uuid), public.is_landlord_of_tenant(uuid), public._today() to anon, authenticated;
+
 -- internal helpers are not callable from the API
 revoke execute on function public._notify(uuid, text, text, text) from public, anon, authenticated;
 revoke execute on function public._recompute_bill(uuid) from public, anon, authenticated;
