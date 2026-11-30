@@ -15,7 +15,7 @@ export function Logo({ tagline = false, light = false, className = '' }) {
       <LogoMark />
       <span className="flex flex-col leading-none">
         <span className={`text-lg font-extrabold tracking-tight ${light ? 'text-white' : 'text-ink'}`}>
-          Shiera credo <span className={light ? 'text-brand-200' : 'text-brand-700'}>Hub</span>
+          Boarding <span className={light ? 'text-brand-200' : 'text-brand-700'}>Hub</span>
         </span>
         {tagline && <span className={`mt-1 text-[10px] font-semibold tracking-[0.14em] uppercase ${light ? 'text-brand-200' : 'text-brand-700'}`}>Find. Stay. Live Better.</span>}
       </span>

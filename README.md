@@ -24,22 +24,50 @@ If no Supabase credentials are set, the app runs in **local demo mode**. A green
 
 | Role | Email | Scenario |
 |---|---|---|
-| Tenant | `tenant@demo.boardinghub.ph` | Active room, partial bill, pending GCash proof, maintenance requests |
-| Tenant | `tenant3@demo.boardinghub.ph` | No room yet, pending reservation |
-| Tenant | `tenant4@demo.boardinghub.ph` | Approved reservation awaiting move-in |
-| Landlord | `landlord@demo.boardinghub.ph` | 3 properties, payments to verify, pending request |
-| Landlord | `landlord2@demo.boardinghub.ph` | 3 properties (Dapitan) |
+| Landlord | `dapitanlandlord@demo.com` | Dapitan Landlord: owns **Dapitan City Boarding House** (rooms 101–104) |
+| Landlord | `dipologlandlord@demo.com` | Dipolog Landlord: owns **Dipolog City Boarding House** (rooms 201–204) |
+| Tenant | `tenant1@demo.com` | Tenant 1: rents Room 101 in Dapitan. Has a partial bill and a pending GCash proof. |
+| Tenant | `tenant2@demo.com` | Tenant 2: rents Room 201 in Dipolog. Has an unpaid current bill. |
 | Admin | `admin@demo.boardinghub.ph` | Listing moderation, users, stats |
 
-The login page has one-click demo buttons.
+- Phone numbers and emails are fictional and labelled as demo contacts on the listings.
+- In local demo mode, the login page has one-click buttons. On the live site, type the email and password.
+
+### Transfer workflow (try it)
+1. **Tenant 1** opens Find a Room → Dipolog City Boarding House → reserves Room 202 for a **future** date.
+2. **Dipolog landlord** → Reservations → **Approve**. One space is held until the move-in date + 7 days.
+3. **Tenant 1** → My Room → **Request move-out**.
+4. **Dapitan landlord** → Move-out Requests → **Approve**, then **Complete move-out**. The old tenancy ends, the space is freed, and the balance stays on record.
+5. **Dipolog landlord** → Reservations → Approved → **Confirm move-in**. The new tenancy becomes active.
+
+Tenant 2 can do the same in reverse (Dipolog → Dapitan).
+
+### Reservation and move-out rules
+- One active tenancy per tenant, plus one open (pending or approved) reservation.
+- A tenant who already rents must choose a move-in date after today.
+- Reserving, approving, cancelling or rejecting never changes the current tenancy. Only a completed move-out ends it.
+- **Expiry policy:**
+  - An *approved* reservation holds its space until **move-in date + 7 days**. If move-in isn't confirmed by then, it expires automatically and the space is released.
+  - A *pending* request expires once its move-in date passes without a decision.
+  - Expiry runs on the server whenever listings, reservations or notifications load. No cron job is needed.
+- Rooms marked **under maintenance** accept no new reservations. Existing tenants and holds are kept.
+- Unpaid balances are never erased by a move-out.
+- Former landlords keep access to their own records of a past tenant, but cannot see the tenant's new tenancy.
 
 ---
 
 ## 2. Connect Supabase (live backend, free tier)
 
 1. Create a project at <https://supabase.com> (Free plan). Choose a region near the Philippines, e.g. Singapore.
-2. **SQL Editor → New query:** paste and run [`supabase/migrations/0001_boarding_hub.sql`](supabase/migrations/0001_boarding_hub.sql). This creates the tables, constraints, RLS policies, atomic functions and storage buckets. It is safe to re-run.
-3. *(Optional demo data)* Run `npm run seed:sql`, then paste and run [`supabase/seed.sql`](supabase/seed.sql). This creates the fictional accounts and listings above. Seed dates are relative to the day you generate the file.
+2. **SQL Editor → New query:** paste and run [`supabase/migrations/0001_boarding_hub.sql`](supabase/migrations/0001_boarding_hub.sql), then [`0002_transfers_moveouts.sql`](supabase/migrations/0002_transfers_moveouts.sql).
+   - These create the tables, constraints, RLS policies, atomic functions, move-out requests and storage buckets.
+   - Both files are safe to re-run.
+3. *(Only if the OLD demo data was loaded before)* Run [`supabase/cleanup_old_demo.sql`](supabase/cleanup_old_demo.sql).
+   - It first copies the 6 old demo accounts and their listings into a private `backup` schema, then deletes them.
+   - The admin account and real users are not touched.
+4. *(Optional demo data)* Run `npm run seed:sql`, then paste and run [`supabase/seed.sql`](supabase/seed.sql).
+   - This creates the demo accounts and listings above.
+   - Seed dates are relative to the day you generate the file.
 4. **Project Settings → API:** copy the Project URL and the **anon public** key into `.env.local`:
    ```bash
    cp .env.example .env.local
@@ -120,8 +148,8 @@ The login page has one-click demo buttons.
 | `npm run dev` | Dev server |
 | `npm run build` / `npm run preview` | Production build (+ service worker) / serve it on :4173 |
 | `npm run lint` | ESLint |
-| `npm test` | Vitest: 18 business-rule tests (auth/roles, cross-role denial, search, capacity, move-in, bills, payments, maintenance, moderation) |
-| `npm run test:db` | Runs the **real SQL** migration + seed in PGlite (PostgreSQL in WASM) and checks 59 RLS / grant / RPC / storage-policy rules |
+| `npm test` | Vitest: 19 business-rule tests (demo accounts, ownership, landlord contact, transfers both ways, move-outs, overbooking, maintenance, bills, moderation) |
+| `npm run test:db` | Runs the **real SQL** (migrations, old-demo cleanup, new seed) in PGlite (PostgreSQL in WASM). It checks 108 RLS / grant / RPC / transfer / expiry / storage rules. |
 | `npm run seed:sql` | Regenerates `supabase/seed.sql` from `src/services/demoData.js` |
 | `npm run icons` | Regenerates PWA PNG icons from the SVG mark |
 
@@ -134,7 +162,7 @@ src/
   components/ ui.jsx (design kit) · layouts · PropertyCard · IncomeChart · AppChrome (PWA/offline/demo)
   context/    AuthContext (session + role) · UIContext (toasts + confirm dialogs)
   lib/        config · format (₱, Asia/Manila) · validation (PH mobile) · pwa · image
-supabase/     migrations/0001_boarding_hub.sql · seed.sql
+supabase/     migrations/0001_boarding_hub.sql · 0002_transfers_moveouts.sql · cleanup_old_demo.sql · seed.sql · tests/old_demo_seed.sql
 scripts/      generate-icons.mjs · generate-seed.mjs · test-db.mjs
 ```
 

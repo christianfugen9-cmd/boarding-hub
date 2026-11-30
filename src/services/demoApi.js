@@ -1,11 +1,11 @@
 // LOCAL DEMO BACKEND — runs entirely in this browser using localStorage and fictional data.
 // It mirrors the business rules enforced by the Supabase SQL functions, but it is NOT a
 // secured backend: anyone with access to the browser can modify its data.
-import { buildDemoData, DEMO_PASSWORD } from './demoData'
+import { buildDemoData, DEMO_PASSWORD, HOLD_DAYS } from './demoData'
 import { enrichProperty, availableOf, billStatusFrom } from './shape'
 import { compressImage, blobToDataUrl } from '../lib/image'
 
-const DB_KEY = 'bh_demo_db_v1'
+const DB_KEY = 'bh_demo_db_v2'
 const SESSION_KEY = 'bh_demo_session_v1'
 const LATENCY = import.meta.env?.MODE === 'test' ? 0 : 120
 
@@ -26,6 +26,8 @@ const delay = () => (LATENCY ? new Promise((r) => setTimeout(r, LATENCY)) : Prom
 const newId = () => globalThis.crypto.randomUUID()
 const now = () => new Date().toISOString()
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date())
+const addDays = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
+const fmtDay = (iso) => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
 
 async function hash(pw) {
   if (globalThis.crypto?.subtle) {
@@ -62,7 +64,7 @@ export async function resetDemo() {
   await emit()
 }
 
-const pub = (u) => u && { id: u.id, full_name: u.full_name, email: u.email, phone: u.phone, role: u.role, status: u.status, is_demo: !!u.is_demo, created_at: u.created_at }
+const pub = (u) => u && { id: u.id, full_name: u.full_name, email: u.email, phone: u.phone, public_phone: u.public_phone || null, public_email: u.public_email || null, role: u.role, status: u.status, is_demo: !!u.is_demo, created_at: u.created_at }
 async function me() {
   const id = store.get(SESSION_KEY)
   if (!id) return null
@@ -74,8 +76,41 @@ async function ctx(...roles) {
   const u = await me()
   if (!u) fail('Please log in to continue.')
   if (roles.length && !roles.includes(u.role)) fail('You are not allowed to perform this action.')
-  return { d: await db(), u }
+  const d = await db()
+  housekeep(d)
+  return { d, u }
 }
+
+// Mirrors public._housekeeping(): expire stale reservations and send rent reminders.
+function housekeep(d) {
+  const t = today()
+  let changed = false
+  for (const r of d.reservations) {
+    const prop = d.properties.find((p) => p.id === r.property_id)
+    if (r.status === 'approved' && (r.hold_until || addDays(r.move_in_date, HOLD_DAYS)) < t) {
+      const room = d.rooms.find((x) => x.id === r.room_id)
+      room.held = Math.max(0, room.held - 1)
+      Object.assign(r, { status: 'expired', updated_at: now() })
+      notify(d, r.tenant_id, 'Reservation expired', `Your approved reservation at ${prop.name} expired because move-in was not confirmed in time. Your current room, if any, is not affected.`, '/tenant/reservations')
+      notify(d, prop.landlord_id, 'Reservation expired', `A held space at ${prop.name} was released because move-in was not confirmed in time.`, '/landlord/reservations')
+      changed = true
+    } else if (r.status === 'pending' && r.move_in_date < t) {
+      Object.assign(r, { status: 'expired', landlord_remarks: r.landlord_remarks || 'Expired: not reviewed before the requested move-in date.', updated_at: now() })
+      notify(d, r.tenant_id, 'Reservation expired', `Your request at ${prop.name} expired because it was not reviewed before your move-in date.`, '/tenant/reservations')
+      notify(d, prop.landlord_id, 'Reservation expired', `A pending request at ${prop.name} expired without a decision.`, '/landlord/reservations')
+      changed = true
+    }
+  }
+  for (const b of d.rental_bills) {
+    if (b.status !== 'paid' && !b.reminder_sent_at && b.due_date >= t && b.due_date <= addDays(t, 3)) {
+      b.reminder_sent_at = now()
+      notify(d, b.tenant_id, 'Rent due soon', `Your rent (balance ₱${(Number(b.amount) - Number(b.amount_paid)).toLocaleString()}) is due on ${fmtDay(b.due_date)}.`, '/tenant/payments')
+      changed = true
+    }
+  }
+  if (changed) save()
+}
+export async function runHousekeeping() { housekeep(await db()) }
 
 // ---- join helpers (mirror Supabase nested selects) ----
 const roomLite = (d, id) => { const r = d.rooms.find((x) => x.id === id); return r && { id: r.id, room_number: r.room_number, room_type: r.room_type, monthly_rent: r.monthly_rent, capacity: r.capacity } }
@@ -88,6 +123,14 @@ const fullProperty = (d, p, opts) => enrichProperty({
 }, opts)
 const withRes = (d, r) => ({ ...r, room: roomLite(d, r.room_id), property: propLite(d, r.property_id), tenant: userLite(d, r.tenant_id) })
 const withTen = (d, t) => ({ ...t, room: roomLite(d, t.room_id), property: propLite(d, t.property_id), tenant: userLite(d, t.tenant_id) })
+/** Mirrors public.property_contact(): the owner's PUBLIC contact, looked up by landlord_id. */
+const contactOf = (d, propertyId) => {
+  const p = d.properties.find((x) => x.id === propertyId)
+  const u = p && d.users.find((x) => x.id === p.landlord_id && x.status === 'active')
+  return u ? { landlord_id: u.id, full_name: u.full_name, phone: u.public_phone || null, email: u.public_email || null } : null
+}
+const withMoveOut = (d, m) => ({ ...m, room: roomLite(d, m.room_id), property: propLite(d, m.property_id), tenant: userLite(d, m.tenant_id), tenancy: d.tenancies.find((t) => t.id === m.tenancy_id) })
+const isTenantOf = (d, u, propertyId) => d.tenancies.some((t) => t.tenant_id === u.id && t.property_id === propertyId) || d.reservations.some((r) => r.tenant_id === u.id && r.property_id === propertyId)
 const withBill = (d, b) => ({ ...b, tenant: userLite(d, b.tenant_id), property: propLite(d, b.property_id), payments: d.payments.filter((p) => p.bill_id === b.id).sort(newest) })
 const withPay = (d, p) => { const b = d.rental_bills.find((x) => x.id === p.bill_id); return { ...p, tenant: userLite(d, p.tenant_id), property: propLite(d, p.property_id), bill: b && { id: b.id, billing_month: b.billing_month, amount: b.amount, amount_paid: b.amount_paid, due_date: b.due_date } } }
 const withMaint = (d, m) => ({ ...m, tenant: userLite(d, m.tenant_id), property: propLite(d, m.property_id), room: roomLite(d, m.room_id) })
@@ -151,9 +194,10 @@ export async function updatePassword(password) {
   store.remove(RESET_KEY)
   save()
 }
-export async function updateProfile({ full_name, phone }) {
+export async function updateProfile({ full_name, phone, public_phone, public_email }) {
   const { d, u } = await ctx()
-  Object.assign(d.users.find((x) => x.id === u.id), { full_name: full_name.trim(), phone })
+  const extra = u.role === 'landlord' && public_phone !== undefined ? { public_phone: public_phone || null, public_email: public_email?.trim() || null } : {}
+  Object.assign(d.users.find((x) => x.id === u.id), { full_name: full_name.trim(), phone }, extra)
   save()
   await emit()
 }
@@ -162,6 +206,7 @@ export async function updateProfile({ full_name, phone }) {
 export async function listProperties() {
   await delay()
   const d = await db()
+  housekeep(d)
   return d.properties.filter((p) => p.status === 'published').map((p) => fullProperty(d, p))
 }
 export async function getProperty(id) {
@@ -169,9 +214,10 @@ export async function getProperty(id) {
   const d = await db()
   const p = d.properties.find((x) => x.id === id)
   if (!p) return null
+  housekeep(d)
   const u = await me()
-  if (p.status !== 'published' && !(u && (u.role === 'admin' || p.landlord_id === u.id))) return null
-  return fullProperty(d, p)
+  if (p.status !== 'published' && !(u && (u.role === 'admin' || p.landlord_id === u.id || isTenantOf(d, u, p.id)))) return null
+  return { ...fullProperty(d, p), landlord_contact: contactOf(d, p.id) }
 }
 
 // ================= TENANT =================
@@ -180,13 +226,18 @@ export async function createReservation({ room_id, move_in_date, contact_phone, 
   const room = d.rooms.find((r) => r.id === room_id)
   const prop = room && d.properties.find((p) => p.id === room.property_id)
   if (!room || room.is_archived || prop?.status !== 'published') fail('This room is not available for reservation.')
+  if (room.under_maintenance) fail('This room is under maintenance and is not accepting reservations.')
   if (!move_in_date || move_in_date < today()) fail('Choose a move-in date from today onward.')
-  if (d.tenancies.some((t) => t.tenant_id === u.id && t.status === 'active')) fail('You already have an active room. Your current tenancy must end first.')
-  if (d.reservations.some((r) => r.tenant_id === u.id && r.room_id === room_id && ['pending', 'approved'].includes(r.status))) fail('You already have an active request for this room.')
+  const active = d.tenancies.find((t) => t.tenant_id === u.id && t.status === 'active')
+  if (active) {
+    if (active.room_id === room_id) fail('You already live in this room.')
+    if (move_in_date <= today()) fail('You still have an active room. Choose a future move-in date (after today) for your new room.')
+  }
+  if (d.reservations.some((r) => r.tenant_id === u.id && ['pending', 'approved'].includes(r.status))) fail('You already have an open reservation. Cancel it or wait until it is completed before reserving another room.')
   if (availableOf(room) < 1) fail('This room is fully booked.')
-  const r = { id: newId(), tenant_id: u.id, room_id, property_id: prop.id, move_in_date, contact_phone, message: message?.trim() || null, status: 'pending', landlord_remarks: null, created_at: now(), updated_at: now() }
+  const r = { id: newId(), tenant_id: u.id, room_id, property_id: prop.id, move_in_date, hold_until: null, contact_phone, message: message?.trim() || null, status: 'pending', landlord_remarks: null, created_at: now(), updated_at: now() }
   d.reservations.push(r)
-  notify(d, prop.landlord_id, 'New reservation request', `${firstName(d, u.id)} requested Room ${room.room_number} at ${prop.name}.`, '/landlord/reservations')
+  notify(d, prop.landlord_id, 'New reservation request', `${firstName(d, u.id)} requested Room ${room.room_number} at ${prop.name} for ${fmtDay(move_in_date)}.`, '/landlord/reservations')
   save()
   return r
 }
@@ -209,7 +260,39 @@ export async function cancelReservation(id) {
 export async function myTenancy() {
   const { d, u } = await ctx('tenant')
   const t = d.tenancies.find((x) => x.tenant_id === u.id && x.status === 'active')
-  return t ? withTen(d, t) : null
+  return t ? { ...withTen(d, t), landlord_contact: contactOf(d, t.property_id) } : null
+}
+export async function myTenancies() {
+  const { d, u } = await ctx('tenant')
+  return d.tenancies.filter((t) => t.tenant_id === u.id).sort((a, b) => String(b.start_date).localeCompare(String(a.start_date))).map((t) => withTen(d, t))
+}
+export async function myMoveOuts() {
+  const { d, u } = await ctx('tenant')
+  return d.move_out_requests.filter((m) => m.tenant_id === u.id).sort(newest).map((m) => withMoveOut(d, m))
+}
+export async function requestMoveOut({ requested_move_out_date, reason, remarks }) {
+  const { d, u } = await ctx('tenant')
+  const t = d.tenancies.find((x) => x.tenant_id === u.id && x.status === 'active')
+  if (!t) fail('You need an active room to request a move-out.')
+  if (!requested_move_out_date || requested_move_out_date < today()) fail('Choose a move-out date from today onward.')
+  if (!reason || reason.trim().length < 3) fail('Tell your landlord the reason for moving out.')
+  if (d.move_out_requests.some((m) => m.tenancy_id === t.id && ['pending', 'approved'].includes(m.status))) fail('You already have an open move-out request.')
+  const prop = d.properties.find((p) => p.id === t.property_id)
+  const room = d.rooms.find((r) => r.id === t.room_id)
+  const m = { id: newId(), tenancy_id: t.id, tenant_id: u.id, landlord_id: prop.landlord_id, property_id: t.property_id, room_id: t.room_id, requested_move_out_date, actual_move_out_date: null, reason: reason.trim().slice(0, 500), remarks: remarks?.trim().slice(0, 1000) || null, landlord_remarks: null, status: 'pending', reviewed_at: null, completed_at: null, created_at: now(), updated_at: now() }
+  d.move_out_requests.push(m)
+  notify(d, prop.landlord_id, 'New move-out request', `${firstName(d, u.id)} requested to move out of Room ${room.room_number} at ${prop.name} on ${fmtDay(requested_move_out_date)}.`, '/landlord/move-outs')
+  save()
+  return m
+}
+export async function cancelMoveOut(id) {
+  const { d, u } = await ctx('tenant')
+  const m = d.move_out_requests.find((x) => x.id === id && x.tenant_id === u.id)
+  if (!m) fail('Move-out request not found.')
+  if (!['pending', 'approved'].includes(m.status)) fail('Only pending or approved move-out requests can be cancelled.')
+  Object.assign(m, { status: 'cancelled', updated_at: now() })
+  notify(d, m.landlord_id, 'Move-out cancelled', `${firstName(d, u.id)} cancelled their move-out request.`, '/landlord/move-outs')
+  save()
 }
 export async function myBills() {
   const { d, u } = await ctx('tenant')
@@ -254,7 +337,7 @@ export async function landlordProperties() {
   const { d, u } = await ctx('landlord')
   return d.properties.filter((p) => p.landlord_id === u.id).sort(newest).map((p) => fullProperty(d, p, { includeArchived: true }))
 }
-const PROPERTY_FIELDS = ['name', 'address', 'city', 'description', 'contact_phone', 'contact_email', 'amenities', 'house_rules']
+const PROPERTY_FIELDS = ['name', 'address', 'city', 'description', 'amenities', 'house_rules'] // contact comes from the landlord profile
 export async function saveProperty(data, { newFiles = [], removeImageIds = [] } = {}) {
   const { d, u } = await ctx('landlord')
   const fields = Object.fromEntries(PROPERTY_FIELDS.map((k) => [k, data[k]]))
@@ -307,7 +390,7 @@ export async function saveRoom(data) {
     if (capacity < r.occupied + r.held) fail(`Capacity cannot be lower than the ${r.occupied + r.held} space(s) currently occupied or held.`)
     Object.assign(r, fields)
   } else {
-    d.rooms.push({ id: newId(), property_id: data.property_id, ...fields, occupied: 0, held: 0, is_archived: false, created_at: now() })
+    d.rooms.push({ id: newId(), property_id: data.property_id, ...fields, occupied: 0, held: 0, under_maintenance: false, is_archived: false, created_at: now() })
   }
   save()
 }
@@ -317,6 +400,13 @@ export async function setRoomArchived(id, archived) {
   if (!r || !owns(d, u, r.property_id)) fail('Room not found.')
   if (archived && r.occupied + r.held > 0) fail('This room has occupied or held spaces and cannot be archived.')
   r.is_archived = archived
+  save()
+}
+export async function setRoomMaintenance(id, on) {
+  const { d, u } = await ctx('landlord')
+  const r = d.rooms.find((x) => x.id === id)
+  if (!r || !owns(d, u, r.property_id)) fail('Room not found.')
+  Object.assign(r, { under_maintenance: !!on, updated_at: now() })
   save()
 }
 export async function landlordReservations() {
@@ -333,10 +423,11 @@ export async function approveReservation(id, remarks = null) {
   const r = ownedReservation(d, u, id)
   if (r.status !== 'pending') fail('Only pending reservations can be approved.')
   const room = d.rooms.find((x) => x.id === r.room_id)
-  if (availableOf(room) < 1) fail('No available space left in this room.')
+  if (room.is_archived || availableOf(room) < 1) fail('No available space left in this room (or it is under maintenance).')
   room.held += 1
-  Object.assign(r, { status: 'approved', landlord_remarks: remarks || null, updated_at: now() })
-  notify(d, r.tenant_id, 'Reservation approved', `Your reservation for Room ${room.room_number} was approved.`, '/tenant/reservations')
+  const hold_until = addDays(r.move_in_date > today() ? r.move_in_date : today(), HOLD_DAYS)
+  Object.assign(r, { status: 'approved', hold_until, landlord_remarks: remarks || null, updated_at: now() })
+  notify(d, r.tenant_id, 'Reservation approved', `Your reservation for Room ${room.room_number} was approved. Your space is held until ${fmtDay(hold_until)}.`, '/tenant/reservations')
   save()
 }
 export async function rejectReservation(id, remarks = null) {
@@ -350,12 +441,13 @@ export async function rejectReservation(id, remarks = null) {
 export async function confirmMoveIn(id) {
   const { d, u } = await ctx('landlord')
   const r = ownedReservation(d, u, id)
+  if (r.status === 'expired') fail('This reservation has expired and its space was released.')
   if (r.status !== 'approved') fail('Only approved reservations can be moved in.')
-  if (d.tenancies.some((t) => t.tenant_id === r.tenant_id && t.status === 'active')) fail('This tenant already has an active tenancy.')
+  if (d.tenancies.some((t) => t.tenant_id === r.tenant_id && t.status === 'active')) fail('This tenant still has an active tenancy. Their current landlord must complete the move-out first.')
   const room = d.rooms.find((x) => x.id === r.room_id)
   room.held = Math.max(0, room.held - 1) // convert the hold into occupancy — no double counting
   room.occupied += 1
-  d.tenancies.push({ id: newId(), tenant_id: r.tenant_id, room_id: r.room_id, property_id: r.property_id, reservation_id: r.id, monthly_rent: room.monthly_rent, start_date: r.move_in_date, end_date: null, status: 'active', created_at: now() })
+  d.tenancies.push({ id: newId(), tenant_id: r.tenant_id, room_id: r.room_id, property_id: r.property_id, reservation_id: r.id, monthly_rent: room.monthly_rent, start_date: r.move_in_date > today() ? r.move_in_date : today(), end_date: null, status: 'active', created_at: now() })
   Object.assign(r, { status: 'completed', updated_at: now() })
   notify(d, r.tenant_id, 'Welcome to your new room!', `Your move-in to Room ${room.room_number} is confirmed.`, '/tenant/room')
   save()
@@ -369,10 +461,54 @@ export async function endTenancy(id) {
   const t = d.tenancies.find((x) => x.id === id)
   if (!t || !owns(d, u, t.property_id)) fail('Tenancy not found.')
   if (t.status !== 'active') fail('This tenancy has already ended.')
+  finishTenancy(d, t, today())
+  d.move_out_requests.filter((m) => m.tenancy_id === t.id && ['pending', 'approved'].includes(m.status))
+    .forEach((m) => Object.assign(m, { status: 'completed', actual_move_out_date: today(), completed_at: now(), updated_at: now() }))
+  notify(d, t.tenant_id, 'Tenancy ended', 'Your tenancy has been marked as ended by the landlord. Your rental history and any balance remain on record.', '/tenant/room')
+  save()
+}
+// Mirrors public._finish_tenancy(): ends the tenancy, frees the space, keeps bills/payments.
+function finishTenancy(d, t, date) {
   const room = d.rooms.find((x) => x.id === t.room_id)
   room.occupied = Math.max(0, room.occupied - 1)
-  Object.assign(t, { status: 'ended', end_date: today() })
-  notify(d, t.tenant_id, 'Tenancy ended', 'Your tenancy has been marked as ended by the landlord.', '/tenant/room')
+  Object.assign(t, { status: 'ended', end_date: date })
+  d.reservations.filter((r) => r.tenant_id === t.tenant_id && r.status === 'approved').forEach((r) => {
+    const p = d.properties.find((x) => x.id === r.property_id)
+    const rm = d.rooms.find((x) => x.id === r.room_id)
+    notify(d, p.landlord_id, 'Tenant ready to move in', `${firstName(d, t.tenant_id)} can now move in to Room ${rm.room_number} at ${p.name}. Confirm the move-in when they arrive.`, '/landlord/reservations')
+  })
+}
+export async function landlordMoveOuts() {
+  const { d, u } = await ctx('landlord')
+  return d.move_out_requests.filter((m) => owns(d, u, m.property_id)).sort(newest).map((m) => withMoveOut(d, m))
+}
+const ownedMoveOut = (d, u, id) => {
+  const m = d.move_out_requests.find((x) => x.id === id)
+  if (!m || !owns(d, u, m.property_id)) fail('Move-out request not found.')
+  return m
+}
+export async function reviewMoveOut(id, approve, remarks = null) {
+  const { d, u } = await ctx('landlord')
+  const m = ownedMoveOut(d, u, id)
+  if (m.status !== 'pending') fail('Only pending move-out requests can be reviewed.')
+  const status = approve ? 'approved' : 'rejected'
+  Object.assign(m, { status, reviewed_at: now(), landlord_remarks: remarks?.trim() || null, updated_at: now() })
+  notify(d, m.tenant_id, `Move-out ${status}`, (approve ? `Your move-out on ${fmtDay(m.requested_move_out_date)} was approved. Your room stays active until your landlord confirms the actual move-out.` : 'Your move-out request was not approved.') + (remarks?.trim() ? ` Remarks: ${remarks.trim()}` : ''), '/tenant/room')
+  save()
+}
+export async function completeMoveOut(id, actualDate, remarks = null) {
+  const { d, u } = await ctx('landlord')
+  const m = ownedMoveOut(d, u, id)
+  if (m.status !== 'approved') fail('Approve the move-out request before completing it.')
+  const t = d.tenancies.find((x) => x.id === m.tenancy_id)
+  if (!actualDate || actualDate > today()) fail('The actual move-out date cannot be in the future.')
+  if (actualDate < t.start_date) fail('The move-out date cannot be before the move-in date.')
+  if (t.status !== 'active') fail('This tenancy has already ended.')
+  finishTenancy(d, t, actualDate) // bills, payments and balances are kept as-is
+  Object.assign(m, { status: 'completed', actual_move_out_date: actualDate, completed_at: now(), landlord_remarks: remarks?.trim() || m.landlord_remarks, updated_at: now() })
+  const bal = d.rental_bills.filter((b) => b.tenancy_id === t.id).reduce((s, b) => s + Number(b.amount) - Number(b.amount_paid), 0)
+  const prop = d.properties.find((p) => p.id === t.property_id)
+  notify(d, m.tenant_id, 'Move-out completed', `Your move-out from ${prop.name} was recorded on ${fmtDay(actualDate)}.${bal > 0 ? ` An outstanding balance of ₱${bal.toLocaleString()} remains on record.` : ''}`, '/tenant/room')
   save()
 }
 export async function landlordBills() {

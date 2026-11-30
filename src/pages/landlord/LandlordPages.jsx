@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Building2, DoorOpen, Users, BedDouble, Wallet, CalendarCheck, Plus, Pencil, Archive, RotateCcw, Eye, Check, X, KeyRound, ReceiptText, Wrench, Trash2, Send, Banknote } from 'lucide-react'
+import { Building2, DoorOpen, Users, BedDouble, Wallet, CalendarCheck, Plus, Pencil, Archive, RotateCcw, Eye, Check, X, KeyRound, ReceiptText, Wrench, Trash2, Send, Banknote, Hourglass, CircleAlert, LogOut, Info } from 'lucide-react'
 import { api } from '../../services/api'
 import { useAsync, useAction } from '../../hooks/useAsync'
 import { useAuth } from '../../context/AuthContext'
@@ -10,7 +10,6 @@ import { Loaded, FileInput, PrivateImageButton } from '../../components/shared'
 import { IncomeChart } from '../../components/IncomeChart'
 import { billBalance, billStatus, formatDate, formatMonth, formatPeso, formatDateTime, todayManila, TZ } from '../../lib/format'
 import { AMENITIES, CITIES, MAINTENANCE_CATEGORIES, PAYMENT_METHODS, ROOM_TYPES } from '../../lib/constants'
-import { isEmail, isPHMobile, normalizePHMobile } from '../../lib/validation'
 
 const monthKey = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit' }).format(new Date(d)).slice(0, 7)
 const Btn = ({ busy, children, className = 'btn btn-secondary btn-sm', ...p }) => <button className={className} disabled={busy} {...p}>{busy && <Spinner className="size-4" />}{children}</button>
@@ -19,19 +18,23 @@ const DemoNote = () => { const { profile } = useAuth(); return profile.is_demo ?
 // ============================== OVERVIEW ==============================
 export function LandlordOverview() {
   const q = useAsync(async () => {
-    const [properties, tenancies, payments, reservations] = await Promise.all([api.landlordProperties(), api.landlordTenancies(), api.landlordPayments(), api.landlordReservations()])
-    return { properties, tenancies, payments, reservations }
+    const [properties, tenancies, payments, reservations, bills, moveOuts] = await Promise.all([api.landlordProperties(), api.landlordTenancies(), api.landlordPayments(), api.landlordReservations(), api.landlordBills(), api.landlordMoveOuts()])
+    return { properties, tenancies, payments, reservations, bills, moveOuts }
   }, [])
   return (
     <>
       <PageHeader title="Overview" subtitle="Your boarding business at a glance." actions={<Link to="/landlord/properties" className="btn btn-primary"><Plus className="size-4" /> Add property</Link>} />
       <DemoNote />
-      <Loaded query={q}>{({ properties, tenancies, payments, reservations }) => {
+      <Loaded query={q}>{({ properties, tenancies, payments, reservations, bills, moveOuts }) => {
         const live = properties.filter((p) => p.status !== 'archived')
         const rooms = live.flatMap((p) => p.rooms.filter((r) => !r.is_archived))
         const capacity = rooms.reduce((s, r) => s + r.capacity, 0)
         const occupied = rooms.reduce((s, r) => s + r.occupied, 0)
         const available = rooms.reduce((s, r) => s + r.available, 0)
+        const reserved = rooms.reduce((s, r) => s + r.held, 0)
+        const maint = rooms.filter((r) => r.under_maintenance).length
+        const outstanding = bills.reduce((s, b) => s + billBalance(b), 0)
+        const pendingMoves = moveOuts.filter((m) => ['pending', 'approved'].includes(m.status)).length
         const verified = payments.filter((p) => p.status === 'verified')
         const thisMonth = monthKey(new Date())
         const collected = verified.filter((p) => monthKey(p.verified_at || p.created_at) === thisMonth).reduce((s, p) => s + Number(p.amount), 0)
@@ -44,13 +47,15 @@ export function LandlordOverview() {
         if (properties.length === 0) return <EmptyState icon={Building2} title="Add your first property" message="List your boarding house, add rooms, and start receiving reservation requests." action={<Link to="/landlord/properties" className="btn btn-primary">Add property</Link>} />
         return (
           <div className="space-y-6">
-            <div className="grid grid-cols-2 gap-4 xl:grid-cols-3">
-              <StatCard icon={DoorOpen} label="Total rooms" value={rooms.length} hint={`${live.length} propert${live.length === 1 ? 'y' : 'ies'}`} />
-              <StatCard icon={BedDouble} tone="sky" label="Available spaces" value={available} hint={`of ${capacity} total`} />
+            <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+              <StatCard icon={BedDouble} tone="sky" label="Available spaces" value={available} hint={`of ${capacity} total · ${rooms.length} rooms${maint ? ` · ${maint} under maintenance` : ''}`} />
               <StatCard icon={KeyRound} tone="slate" label="Occupied spaces" value={occupied} />
-              <StatCard icon={Users} label="Total tenants" value={tenancies.filter((t) => t.status === 'active').length} hint="Active tenancies" />
-              <StatCard icon={Wallet} label="Verified this month" value={formatPeso(collected)} hint={formatMonth(new Date())} />
+              <StatCard icon={Hourglass} tone="slate" label="Reserved (held)" value={reserved} hint="Approved, awaiting move-in" />
+              <StatCard icon={Users} label="Active tenants" value={tenancies.filter((t) => t.status === 'active').length} hint={`${live.length} propert${live.length === 1 ? 'y' : 'ies'}`} />
               <StatCard icon={CalendarCheck} tone={pendingRes ? 'amber' : 'slate'} label="Pending reservations" value={pendingRes} hint={pendingRes ? <Link to="/landlord/reservations" className="font-semibold text-brand-700">Review now →</Link> : 'All caught up'} />
+              <StatCard icon={LogOut} tone={pendingMoves ? 'amber' : 'slate'} label="Open move-out requests" value={pendingMoves} hint={pendingMoves ? <Link to="/landlord/move-outs" className="font-semibold text-brand-700">Review now →</Link> : 'None'} />
+              <StatCard icon={Wallet} label="Verified this month" value={formatPeso(collected)} hint={formatMonth(new Date())} />
+              <StatCard icon={CircleAlert} tone={outstanding ? 'amber' : 'brand'} label="Outstanding balances" value={formatPeso(outstanding)} hint="All bills, incl. former tenants" />
             </div>
             <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
               <section className="card p-5">
@@ -80,13 +85,13 @@ export function LandlordOverview() {
 }
 
 // ============================== PROPERTIES ==============================
-const EMPTY_PROPERTY = { name: '', address: '', city: CITIES[0], description: '', contact_phone: '', contact_email: '', amenities: [], house_rules: '' }
+const EMPTY_PROPERTY = { name: '', address: '', city: CITIES[0], description: '', amenities: [], house_rules: '' }
 
 function PropertyForm({ initial, onDone }) {
   const { profile } = useAuth()
   const { toast } = useUI()
   const { busy, run } = useAction(toast)
-  const [f, setF] = useState(initial ? { ...EMPTY_PROPERTY, ...initial } : { ...EMPTY_PROPERTY, contact_phone: profile.phone || '', contact_email: profile.email })
+  const [f, setF] = useState(initial ? { ...EMPTY_PROPERTY, ...initial } : { ...EMPTY_PROPERTY })
   const [newFiles, setNewFiles] = useState([])
   const [removed, setRemoved] = useState([])
   const [errors, setErrors] = useState({})
@@ -97,11 +102,9 @@ function PropertyForm({ initial, onDone }) {
     const x = {}
     if (f.name.trim().length < 2) x.name = 'Enter the property name.'
     if (f.address.trim().length < 5) x.address = 'Enter the full address.'
-    if (f.contact_phone && !isPHMobile(f.contact_phone)) x.contact_phone = 'Enter a valid PH mobile number.'
-    if (f.contact_email && !isEmail(f.contact_email)) x.contact_email = 'Enter a valid email.'
     setErrors(x)
     if (Object.keys(x).length) return
-    const data = { ...f, id: initial?.id, contact_phone: f.contact_phone ? normalizePHMobile(f.contact_phone) : null }
+    const data = { ...f, id: initial?.id }
     const ok = await run('save', () => api.saveProperty(data, { newFiles, removeImageIds: removed }), initial ? 'Property updated.' : 'Property submitted for admin review.')
     if (ok) onDone()
   }
@@ -113,10 +116,9 @@ function PropertyForm({ initial, onDone }) {
         <Field label="City" htmlFor="pf-city"><select id="pf-city" className="input" value={f.city} onChange={set('city')}>{CITIES.map((c) => <option key={c}>{c}</option>)}</select></Field>
       </div>
       <Field label="Description" htmlFor="pf-desc"><textarea id="pf-desc" className="input min-h-24" maxLength={3000} value={f.description} onChange={set('description')} /></Field>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Public contact number" htmlFor="pf-phone" error={errors.contact_phone}><input id="pf-phone" type="tel" className="input" value={f.contact_phone || ''} onChange={set('contact_phone')} /></Field>
-        <Field label="Public contact email" htmlFor="pf-email" error={errors.contact_email}><input id="pf-email" type="email" className="input" value={f.contact_email || ''} onChange={set('contact_email')} /></Field>
-      </div>
+      <p className="flex gap-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-600"><Info className="size-4 shrink-0 text-brand-700" />
+        <span>Tenants see your public contact ({profile.public_phone || 'no phone'} · {profile.public_email || 'no email'}) on this listing. Change it in <Link to="/landlord/settings" className="font-semibold text-brand-700">Settings</Link>.</span>
+      </p>
       <fieldset>
         <legend className="label">Amenities</legend>
         <div className="flex flex-wrap gap-2">{AMENITIES.map((a) => {
@@ -227,6 +229,13 @@ export function LandlordRooms() {
           const { ok } = r.is_archived ? { ok: true } : await confirm({ title: 'Archive room?', message: `Room ${r.room_number} will no longer accept reservations.`, confirmText: 'Archive', tone: 'danger' })
           if (ok && (await run(r.id, () => api.setRoomArchived(r.id, !r.is_archived), r.is_archived ? 'Room restored.' : 'Room archived.'))) q.reload({ silent: true })
         }
+        const maintenance = async (r) => {
+          const on = !r.under_maintenance
+          const { ok } = await confirm(on
+            ? { title: 'Mark room under maintenance?', message: `Room ${r.room_number} will stop accepting new reservations. Current tenants and approved holds are not affected.`, confirmText: 'Mark under maintenance' }
+            : { title: 'Reopen room?', message: `Room ${r.room_number} will accept reservations again.`, confirmText: 'Reopen' })
+          if (ok && (await run(r.id + 'm', () => api.setRoomMaintenance(r.id, on), on ? 'Room marked under maintenance.' : 'Room reopened.'))) q.reload({ silent: true })
+        }
         return (
           <>
             <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -238,16 +247,18 @@ export function LandlordRooms() {
             {p.rooms.length === 0 ? <EmptyState icon={DoorOpen} title="No rooms yet" message="Add rooms with their type, price and capacity." action={<button className="btn btn-primary" onClick={() => setEditing('new')}>Add room</button>} /> : (
               <div className="card table-wrap">
                 <table className="table">
-                  <thead><tr><th>Room</th><th>Type</th><th>Rent</th><th>Capacity</th><th>Occupied</th><th>Held</th><th>Available</th><th className="text-right">Actions</th></tr></thead>
+                  <thead><tr><th>Room</th><th>Type</th><th>Rent</th><th>Capacity</th><th>Occupied</th><th>Reserved</th><th>Available</th><th>Status</th><th className="text-right">Actions</th></tr></thead>
                   <tbody>{p.rooms.map((r) => (
                     <tr key={r.id} className={r.is_archived ? 'opacity-60' : ''}>
-                      <td className="font-semibold">{r.room_number} {r.is_archived && <Badge>Archived</Badge>}</td>
+                      <td className="font-semibold">{r.room_number}</td>
                       <td className="whitespace-nowrap">{ROOM_TYPES[r.room_type]}</td>
                       <td className="whitespace-nowrap">{formatPeso(r.monthly_rent)}</td>
                       <td>{r.capacity}</td><td>{r.occupied}</td><td>{r.held}</td>
                       <td><Badge tone={r.available ? 'green' : 'slate'}>{r.available}</Badge></td>
+                      <td className="whitespace-nowrap">{r.is_archived ? <Badge>Archived</Badge> : r.under_maintenance ? <Badge tone="amber">Maintenance</Badge> : r.available ? <Badge tone="green">Open</Badge> : <Badge>Full</Badge>}</td>
                       <td><div className="flex justify-end gap-1">
                         <button className="btn btn-ghost btn-sm" onClick={() => setEditing(r)} aria-label={`Edit room ${r.room_number}`}><Pencil className="size-4" /></button>
+                        {!r.is_archived && <Btn busy={busy === r.id + 'm'} className={`btn btn-ghost btn-sm ${r.under_maintenance ? '!text-amber-700' : ''}`} onClick={() => maintenance(r)} aria-label={r.under_maintenance ? `Reopen room ${r.room_number}` : `Mark room ${r.room_number} under maintenance`} title={r.under_maintenance ? 'Reopen room' : 'Mark under maintenance'}><Wrench className="size-4" /></Btn>}
                         <Btn busy={busy === r.id} className="btn btn-ghost btn-sm" onClick={() => archive(r)} aria-label={r.is_archived ? 'Restore room' : 'Archive room'}>{r.is_archived ? <RotateCcw className="size-4" /> : <Archive className="size-4" />}</Btn>
                       </div></td>
                     </tr>))}
@@ -277,7 +288,7 @@ export function LandlordReservations() {
       approve: { title: 'Approve reservation?', message: `This holds one space in Room ${r.room.room_number} for ${name}.`, confirmText: 'Approve', input: { label: 'Message to tenant (optional)' }, fn: (v) => api.approveReservation(r.id, v), ok: 'Reservation approved. One space is now held.' },
       reject: { title: 'Reject reservation?', message: `${name} will be notified.`, confirmText: 'Reject', tone: 'danger', input: { label: 'Reason (optional)' }, fn: (v) => api.rejectReservation(r.id, v), ok: 'Reservation rejected.' },
       cancel: { title: 'Cancel approved reservation?', message: 'The held space will be released.', confirmText: 'Cancel reservation', tone: 'danger', fn: () => api.cancelReservation(r.id), ok: 'Reservation cancelled. Space released.' },
-      movein: { title: 'Confirm move-in?', message: `${name} becomes an active tenant of Room ${r.room.room_number}. The held space converts to occupied.`, confirmText: 'Confirm move-in', fn: () => api.confirmMoveIn(r.id), ok: 'Move-in confirmed. Tenancy is now active.' },
+      movein: { title: 'Confirm move-in?', message: `${name} becomes an active tenant of Room ${r.room.room_number}. The held space converts to occupied. If the tenant is transferring, their previous landlord must complete their move-out first.`, confirmText: 'Confirm move-in', fn: () => api.confirmMoveIn(r.id), ok: 'Move-in confirmed. Tenancy is now active.' },
     }[kind]
     const { ok, value } = await confirm(cfg)
     if (ok && (await run(r.id + kind, () => cfg.fn(value), cfg.ok))) q.reload({ silent: true })
@@ -298,7 +309,9 @@ export function LandlordReservations() {
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2"><h2 className="font-bold">{r.tenant?.full_name}</h2><StatusBadge status={r.status} /></div>
                       <p className="mt-1 text-sm text-slate-600">{r.property.name} · Room {r.room.room_number} ({ROOM_TYPES[r.room.room_type]})</p>
-                      <p className="mt-1 text-sm text-slate-500">Move-in {formatDate(r.move_in_date)} · {r.contact_phone} · {r.tenant?.email}</p>
+                      <p className="mt-1 text-sm text-slate-500">Move-in {formatDate(r.move_in_date)} · {r.contact_phone} · <span className="break-all">{r.tenant?.email}</span></p>
+                      {r.status === 'approved' && <p className="mt-1 text-xs font-medium text-brand-800">Space held until {formatDate(r.hold_until || r.move_in_date)} — expires automatically if move-in is not confirmed.</p>}
+                      {r.landlord_remarks && r.status !== 'pending' && <p className="mt-1 text-xs text-slate-500">Remarks: {r.landlord_remarks}</p>}
                       {r.message && <p className="mt-2 rounded-xl bg-slate-50 p-3 text-sm text-slate-700">“{r.message}”</p>}
                       <p className="mt-2 text-xs text-slate-400">Requested {formatDateTime(r.created_at)}</p>
                     </div>
@@ -577,6 +590,92 @@ export function LandlordMaintenance() {
       <Modal open={!!editing} onClose={() => setEditing(null)} title={editing ? `${MAINTENANCE_CATEGORIES[editing.category]} request` : ''}>
         {editing && <MaintenanceUpdate request={editing} onDone={() => { setEditing(null); q.reload({ silent: true }) }} />}
       </Modal>
+    </>
+  )
+}
+
+// ============================== MOVE-OUT REQUESTS ==============================
+function CompleteMoveOutForm({ request, balance, onDone }) {
+  const { toast } = useUI()
+  const { busy, run } = useAction(toast)
+  const today = todayManila()
+  const [date, setDate] = useState(request.requested_move_out_date < today ? request.requested_move_out_date : today)
+  const [remarks, setRemarks] = useState('')
+  const min = request.tenancy?.start_date || undefined
+  const submit = async (e) => {
+    e.preventDefault()
+    if (await run('done', () => api.completeMoveOut(request.id, date, remarks), 'Move-out completed. Tenancy ended and space released.')) onDone()
+  }
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <p className="rounded-xl bg-slate-50 p-3 text-sm">{request.tenant?.full_name} · {request.property.name} · Room {request.room.room_number}<br /><span className="text-slate-500">Requested date: {formatDate(request.requested_move_out_date)}</span></p>
+      <Field label="Actual move-out date" htmlFor="mo-actual" hint="Cannot be in the future."><input id="mo-actual" type="date" required className="input" min={min} max={today} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+      <Field label="Remarks (optional)" htmlFor="mo-rm"><textarea id="mo-rm" className="input min-h-20" maxLength={1000} value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="e.g. Keys returned, room inspected" /></Field>
+      {balance > 0 && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">Outstanding balance of <b>{formatPeso(balance)}</b> stays on record and can still be collected after move-out.</p>}
+      <p className="text-xs text-slate-500">This ends the tenancy, frees the space and keeps all bills, payments and history.</p>
+      <button className="btn btn-primary w-full" disabled={busy === 'done'}>{busy === 'done' && <Spinner className="size-4 !text-white" />}Complete move-out</button>
+    </form>
+  )
+}
+
+export function LandlordMoveOuts() {
+  const q = useAsync(async () => {
+    const [list, bills] = await Promise.all([api.landlordMoveOuts(), api.landlordBills()])
+    return { list, bills }
+  }, [])
+  const [tab, setTab] = useState('open')
+  const [completing, setCompleting] = useState(null)
+  const { confirm, toast } = useUI()
+  const { busy, run } = useAction(toast)
+  const review = async (m, approve) => {
+    const { ok, value } = await confirm(approve
+      ? { title: 'Approve move-out date?', message: `${m.tenant?.full_name} plans to move out on ${formatDate(m.requested_move_out_date)}. The tenancy stays active until you complete the move-out.`, confirmText: 'Approve', input: { label: 'Remarks to tenant (optional)' } }
+      : { title: 'Reject move-out request?', message: 'The tenant stays in the room and will be notified.', confirmText: 'Reject', tone: 'danger', input: { label: 'Reason', placeholder: 'e.g. Please give 30 days notice', required: true } })
+    if (ok && (await run(m.id, () => api.reviewMoveOut(m.id, approve, value), approve ? 'Move-out approved.' : 'Move-out rejected.'))) q.reload({ silent: true })
+  }
+  return (
+    <>
+      <PageHeader title="Move-out Requests" subtitle="Review move-out dates, check balances and complete move-outs." />
+      <Loaded query={q}>{({ list, bills }) => {
+        const balanceOf = (tid) => bills.filter((b) => b.tenancy_id === tid).reduce((s, b) => s + billBalance(b), 0)
+        const open = list.filter((m) => ['pending', 'approved'].includes(m.status))
+        const shown = tab === 'open' ? open : list.filter((m) => !['pending', 'approved'].includes(m.status))
+        return (
+          <>
+            <Tabs value={tab} onChange={setTab} tabs={[{ value: 'open', label: 'Open', count: open.length }, { value: 'closed', label: 'Closed', count: list.length - open.length }]} />
+            {shown.length === 0 ? <EmptyState icon={LogOut} title={tab === 'open' ? 'No open move-out requests' : 'No closed requests yet'} message={tab === 'open' ? "Tenants' move-out requests will appear here." : null} /> : (
+              <ul className="space-y-4">{shown.map((m) => {
+                const bal = balanceOf(m.tenancy_id)
+                return (
+                  <li key={m.id} className="card p-5">
+                    <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2"><h2 className="font-bold">{m.tenant?.full_name}</h2><StatusBadge status={m.status} /></div>
+                        <p className="mt-1 text-sm text-slate-600">{m.property.name} · Room {m.room.room_number}</p>
+                        <p className="mt-1 text-sm text-slate-500">Requested move-out: <b className="text-slate-700">{formatDate(m.requested_move_out_date)}</b>{m.actual_move_out_date && <> · Actual: <b className="text-slate-700">{formatDate(m.actual_move_out_date)}</b></>}</p>
+                        <p className="mt-2 text-sm"><b>Reason:</b> {m.reason}</p>
+                        {m.remarks && <p className="mt-1 text-sm text-slate-600"><b>Tenant remarks:</b> {m.remarks}</p>}
+                        {m.landlord_remarks && <p className="mt-2 rounded-xl bg-slate-50 p-3 text-sm"><b>Your remarks:</b> {m.landlord_remarks}</p>}
+                        <p className="mt-2 text-sm">Outstanding balance: {bal > 0 ? <b className="text-amber-700">{formatPeso(bal)}</b> : <span className="text-brand-700">Settled</span>}</p>
+                        <p className="mt-1 text-xs text-slate-400">Submitted {formatDateTime(m.created_at)}</p>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap gap-2">
+                        {m.status === 'pending' && <>
+                          <Btn busy={busy === m.id} className="btn btn-primary btn-sm" onClick={() => review(m, true)}><Check className="size-4" /> Approve</Btn>
+                          <Btn busy={busy === m.id} onClick={() => review(m, false)}><X className="size-4" /> Reject</Btn>
+                        </>}
+                        {m.status === 'approved' && <button className="btn btn-primary btn-sm" onClick={() => setCompleting(m)}><LogOut className="size-4" /> Complete move-out</button>}
+                      </div>
+                    </div>
+                  </li>)
+              })}</ul>
+            )}
+            <Modal open={!!completing} onClose={() => setCompleting(null)} title="Complete move-out">
+              {completing && <CompleteMoveOutForm request={completing} balance={balanceOf(completing.tenancy_id)} onDone={() => { setCompleting(null); q.reload({ silent: true }) }} />}
+            </Modal>
+          </>
+        )
+      }}</Loaded>
     </>
   )
 }

@@ -1,29 +1,34 @@
 import { useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, MapPin, Phone, Mail, Check, Users, Building2, ScrollText, CalendarCheck } from 'lucide-react'
+import { ArrowLeft, MapPin, Check, Users, Building2, ScrollText, CalendarCheck, Wrench, Info } from 'lucide-react'
 import { api } from '../../services/api'
 import { useAsync } from '../../hooks/useAsync'
 import { useAuth } from '../../context/AuthContext'
 import { useUI } from '../../context/UIContext'
 import { Badge, Img, PageLoader, ErrorState, EmptyState, Modal, Field, Spinner, StatusBadge } from '../../components/ui'
+import { LandlordContact } from '../../components/shared'
 import { ROOM_TYPES } from '../../lib/constants'
 import { formatPeso, todayManila } from '../../lib/format'
 import { isPHMobile, normalizePHMobile } from '../../lib/validation'
+
+const tomorrow = () => { const d = new Date(todayManila() + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10) }
 
 function ReserveForm({ property, room, onDone }) {
   const { profile } = useAuth()
   const { toast } = useUI()
   const navigate = useNavigate()
+  const { data: current } = useAsync(() => api.myTenancy(), [])
   const [form, setForm] = useState({ move_in_date: '', contact_phone: profile?.phone || '', message: '' })
   const [errors, setErrors] = useState({})
   const [busy, setBusy] = useState(false)
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
+  const minDate = current ? tomorrow() : todayManila()
 
   const submit = async (e) => {
     e.preventDefault()
     const errs = {}
     if (!form.move_in_date) errs.move_in_date = 'Choose your intended move-in date.'
-    else if (form.move_in_date < todayManila()) errs.move_in_date = 'Date cannot be in the past.'
+    else if (form.move_in_date < minDate) errs.move_in_date = current ? 'You still have an active room. Choose a date after today.' : 'Date cannot be in the past.'
     if (!isPHMobile(form.contact_phone)) errs.contact_phone = 'Enter a valid PH mobile number, e.g. 09171234567.'
     setErrors(errs)
     if (Object.keys(errs).length) return
@@ -46,8 +51,13 @@ function ReserveForm({ property, room, onDone }) {
         <p className="font-semibold">{property.name} · Room {room.room_number}</p>
         <p className="text-slate-600">{ROOM_TYPES[room.room_type]} · {formatPeso(room.monthly_rent)}/month</p>
       </div>
-      <Field label="Intended move-in date" htmlFor="r-date" error={errors.move_in_date}>
-        <input id="r-date" type="date" className="input" min={todayManila()} value={form.move_in_date} onChange={set('move_in_date')} />
+      {current && (
+        <p className="flex gap-2 rounded-xl bg-sky-50 p-3 text-sm text-sky-900"><Info className="mt-0.5 size-4 shrink-0" />
+          <span>You currently rent at <b>{current.property.name}</b>. This is a <b>future reservation</b>: your current room stays active until your move-out is completed. Request a move-out from <b>My Room</b>.</span>
+        </p>
+      )}
+      <Field label="Intended move-in date" htmlFor="r-date" error={errors.move_in_date} hint="Approved reservations hold your space until 7 days after this date.">
+        <input id="r-date" type="date" className="input" min={minDate} value={form.move_in_date} onChange={set('move_in_date')} />
       </Field>
       <Field label="Contact mobile number" htmlFor="r-phone" error={errors.contact_phone}>
         <input id="r-phone" type="tel" inputMode="tel" className="input" placeholder="09171234567" value={form.contact_phone} onChange={set('contact_phone')} />
@@ -78,6 +88,7 @@ export default function PropertyDetails({ embedded = false }) {
   const canReserve = p.status === 'published'
   const reserveButton = (room) => {
     if (!canReserve) return null
+    if (room.under_maintenance) return <button className="btn btn-secondary btn-sm" disabled>Under maintenance</button>
     if (room.available < 1) return <button className="btn btn-secondary btn-sm" disabled>Fully booked</button>
     if (!profile) return <Link to="/login" state={{ from: location.pathname.replace(/^\/properties/, '/tenant/properties') }} className="btn btn-primary btn-sm">Log in to reserve</Link>
     if (profile.role !== 'tenant') return <span className="text-xs text-slate-500">Tenant accounts can reserve</span>
@@ -127,7 +138,7 @@ export default function PropertyDetails({ embedded = false }) {
                       {r.description && <p className="mt-0.5 text-sm text-slate-500">{r.description}</p>}
                       <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-600">
                         <span className="inline-flex items-center gap-1.5"><Users className="size-4" /> Capacity {r.capacity}</span>
-                        <Badge tone={r.available ? 'green' : 'slate'}>{r.available} of {r.capacity} available</Badge>
+                        {r.under_maintenance ? <Badge tone="amber"><Wrench className="mr-1 inline size-3" />Under maintenance</Badge> : <Badge tone={r.available ? 'green' : 'slate'}>{r.available} of {r.capacity} available</Badge>}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center justify-between gap-4 sm:flex-col sm:items-end sm:gap-2">
@@ -162,11 +173,7 @@ export default function PropertyDetails({ embedded = false }) {
             {canReserve && p.available_spaces > 0 && <a href="#rooms-h" onClick={(e) => { e.preventDefault(); document.getElementById('rooms-h')?.scrollIntoView() }} className="btn btn-primary mt-5 w-full">Choose a room to reserve</a>}
             <hr className="my-5 border-slate-100" />
             <h2 className="text-sm font-bold">Contact the landlord</h2>
-            <div className="mt-3 space-y-2">
-              {p.contact_phone && <a href={`tel:${p.contact_phone}`} className="btn btn-secondary w-full justify-start"><Phone className="size-4" />{p.contact_phone}</a>}
-              {p.contact_email && <a href={`mailto:${p.contact_email}`} className="btn btn-secondary w-full justify-start"><Mail className="size-4" /><span className="truncate">{p.contact_email}</span></a>}
-              {!p.contact_phone && !p.contact_email && <p className="text-sm text-slate-500">No public contact provided.</p>}
-            </div>
+            <div className="mt-3"><LandlordContact contact={p.landlord_contact} demo={p.is_demo} /></div>
           </div>
         </aside>
       </div>

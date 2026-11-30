@@ -1,10 +1,24 @@
 import { useState } from 'react'
-import { ImagePlus, FileImage, X, Eye } from 'lucide-react'
+import { ImagePlus, FileImage, X, Eye, Phone, Mail, UserRound } from 'lucide-react'
 import { PageLoader, ErrorState, Modal, Spinner } from './ui'
 import { api } from '../services/api'
 import { useUI } from '../context/UIContext'
 import { fileIssue } from '../lib/validation'
 import { IMAGE_TYPES, MAX_UPLOAD_MB } from '../lib/constants'
+
+/** Public contact of the property's registered owner (from property_contact / landlord profile). */
+export function LandlordContact({ contact, demo = false }) {
+  if (!contact) return <p className="text-sm text-slate-500">Landlord contact is not available.</p>
+  return (
+    <div className="space-y-2">
+      <p className="flex items-center gap-2 text-sm font-semibold"><UserRound className="size-4 shrink-0 text-brand-700" />{contact.full_name || 'Landlord'}</p>
+      {contact.phone && <a href={`tel:${contact.phone}`} className="btn btn-secondary w-full justify-start" aria-label={`Call ${contact.phone}`}><Phone className="size-4 shrink-0" />{contact.phone}</a>}
+      {contact.email && <a href={`mailto:${contact.email}`} className="btn btn-secondary w-full justify-start text-left" aria-label={`Email ${contact.email}`}><Mail className="size-4 shrink-0" /><span className="min-w-0 break-all">{contact.email}</span></a>}
+      {!contact.phone && !contact.email && <p className="text-sm text-slate-500">No public contact provided yet.</p>}
+      {demo && (contact.phone || contact.email) && <p className="text-xs text-amber-700">Fictional demo contact — for testing only.</p>}
+    </div>
+  )
+}
 
 /** Standard loading / error wrapper around useAsync results. */
 export function Loaded({ query, children }) {

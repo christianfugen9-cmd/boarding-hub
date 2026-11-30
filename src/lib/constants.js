@@ -37,6 +37,7 @@ export const STATUS = {
   rejected: S('Rejected', 'red'),
   cancelled: S('Cancelled', 'slate'),
   completed: S('Completed', 'blue'),
+  expired: S('Expired', 'slate'),
   // tenancy
   active: S('Active', 'green'),
   ended: S('Ended', 'slate'),

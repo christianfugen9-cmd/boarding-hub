@@ -13,6 +13,7 @@ const PropertyDetails = lazy(() => import('./pages/public/PropertyDetails'))
 const About = lazy(() => import('./pages/public/About'))
 const DashboardLayout = lazy(() => import('./components/DashboardLayout'))
 const ProfilePage = lazy(() => import('./pages/ProfilePage'))
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage'))
 const auth = () => import('./pages/auth/AuthPages')
 const Login = lazy(() => auth().then((m) => ({ default: m.Login })))
 const Register = lazy(() => auth().then((m) => ({ default: m.Register })))
@@ -23,8 +24,8 @@ const T = () => import('./pages/tenant/TenantPages')
 const L = () => import('./pages/landlord/LandlordPages')
 const A = () => import('./pages/admin/AdminPages')
 const [TenantOverview, MyReservations, MyRoom, TenantPayments, TenantMaintenance] = ['TenantOverview', 'MyReservations', 'MyRoom', 'TenantPayments', 'TenantMaintenance'].map((n) => pick(T, n))
-const [LandlordOverview, LandlordProperties, LandlordRooms, LandlordReservations, LandlordTenants, LandlordPayments, LandlordMaintenance] =
-  ['LandlordOverview', 'LandlordProperties', 'LandlordRooms', 'LandlordReservations', 'LandlordTenants', 'LandlordPayments', 'LandlordMaintenance'].map((n) => pick(L, n))
+const [LandlordOverview, LandlordProperties, LandlordRooms, LandlordReservations, LandlordTenants, LandlordPayments, LandlordMaintenance, LandlordMoveOuts] =
+  ['LandlordOverview', 'LandlordProperties', 'LandlordRooms', 'LandlordReservations', 'LandlordTenants', 'LandlordPayments', 'LandlordMaintenance', 'LandlordMoveOuts'].map((n) => pick(L, n))
 const [AdminOverview, AdminProperties, AdminUsers] = ['AdminOverview', 'AdminProperties', 'AdminUsers'].map((n) => pick(A, n))
 
 /** Route guard: requires a session and the given role; other roles go to their own dashboard. */
@@ -73,6 +74,7 @@ export default function App() {
             <Route path="room" element={<MyRoom />} />
             <Route path="payments" element={<TenantPayments />} />
             <Route path="maintenance" element={<TenantMaintenance />} />
+            <Route path="notifications" element={<NotificationsPage />} />
             <Route path="profile" element={<ProfilePage />} />
           </Route>
           <Route path="landlord" element={<RequireRole role="landlord"><DashboardLayout role="landlord" /></RequireRole>}>
@@ -83,6 +85,8 @@ export default function App() {
             <Route path="tenants" element={<LandlordTenants />} />
             <Route path="payments" element={<LandlordPayments />} />
             <Route path="maintenance" element={<LandlordMaintenance />} />
+            <Route path="move-outs" element={<LandlordMoveOuts />} />
+            <Route path="notifications" element={<NotificationsPage />} />
             <Route path="settings" element={<ProfilePage title="Settings" />} />
           </Route>
           <Route path="admin" element={<RequireRole role="admin"><DashboardLayout role="admin" /></RequireRole>}>

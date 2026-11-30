@@ -1,6 +1,7 @@
 // Shared, backend-agnostic data shaping used by both the Supabase and demo APIs.
 
-export const availableOf = (r) => Math.max(0, Number(r.capacity) - Number(r.occupied || 0) - Number(r.held || 0))
+/** Spaces open for NEW reservations: capacity − occupied − approved holds; 0 while under maintenance. */
+export const availableOf = (r) => (r.under_maintenance ? 0 : Math.max(0, Number(r.capacity) - Number(r.occupied || 0) - Number(r.held || 0)))
 
 const byRoom = (a, b) => String(a.room_number).localeCompare(String(b.room_number), undefined, { numeric: true })
 

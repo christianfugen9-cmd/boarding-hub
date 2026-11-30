@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { LogOut, Menu, LayoutDashboard, Search, CalendarCheck, BedDouble, Wallet, Wrench, UserRound, Building2, DoorOpen, Users, Settings, ShieldCheck } from 'lucide-react'
+import { LogOut, Menu, LayoutDashboard, Search, CalendarCheck, BedDouble, Wallet, Wrench, UserRound, Building2, DoorOpen, Users, Settings, ShieldCheck, Bell, DoorClosed } from 'lucide-react'
 import { Logo, LogoMark } from './Logo'
 import { NotificationBell } from './NotificationBell'
 import { InstallButton } from './AppChrome'
@@ -15,13 +15,14 @@ const NAV = {
     ['/tenant', 'Overview', LayoutDashboard, true], ['/tenant/find', 'Find a Room', Search, true],
     ['/tenant/reservations', 'My Reservations', CalendarCheck], ['/tenant/room', 'My Room', BedDouble],
     ['/tenant/payments', 'Rental Payments', Wallet, true], ['/tenant/maintenance', 'Maintenance Requests', Wrench, true],
-    ['/tenant/profile', 'Profile', UserRound],
+    ['/tenant/notifications', 'Notifications', Bell], ['/tenant/profile', 'Profile', UserRound],
   ],
   landlord: [
     ['/landlord', 'Overview', LayoutDashboard, true], ['/landlord/properties', 'My Properties', Building2],
     ['/landlord/rooms', 'Rooms', DoorOpen, true], ['/landlord/reservations', 'Reservations', CalendarCheck, true],
     ['/landlord/tenants', 'Tenants', Users], ['/landlord/payments', 'Payments', Wallet, true],
-    ['/landlord/maintenance', 'Maintenance', Wrench], ['/landlord/settings', 'Settings', Settings],
+    ['/landlord/maintenance', 'Maintenance', Wrench], ['/landlord/move-outs', 'Move-out Requests', DoorClosed],
+    ['/landlord/notifications', 'Notifications', Bell], ['/landlord/settings', 'Settings', Settings],
   ],
   admin: [
     ['/admin', 'Overview', LayoutDashboard, true], ['/admin/properties', 'Listings', ShieldCheck, true],

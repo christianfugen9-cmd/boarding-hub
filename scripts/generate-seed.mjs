@@ -16,27 +16,30 @@ const insert = (table, rows, cols) =>
   `\non conflict (id) do nothing;\n`
 
 let sql = `-- Boarding Hub FICTIONAL demo seed (generated ${new Date().toISOString().slice(0, 10)}).
--- Run AFTER migrations/0001_boarding_hub.sql in the Supabase SQL Editor.
--- Demo password for every account: ${DEMO_PASSWORD}
--- Remove for production: delete from auth.users where email like '%@demo.boardinghub.ph';
+-- Run order in the Supabase SQL Editor:
+--   1) migrations/0001_boarding_hub.sql  2) migrations/0002_transfers_moveouts.sql
+--   3) cleanup_old_demo.sql (only if the OLD demo data was loaded before)  4) this file
+-- Demo password for every demo account: ${DEMO_PASSWORD}
+-- Safe to re-run: existing rows are skipped. Accounts whose email already exists are not touched.
 
 -- 1) Demo auth users (the on_auth_user_created trigger creates their profiles)
 `
 for (const u of d.users) {
   const meta = JSON.stringify({ full_name: u.full_name, phone: u.phone, role: u.role === 'admin' ? 'tenant' : u.role })
   sql += `insert into auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at, confirmation_token, email_change, email_change_token_new, recovery_token)
-values ('00000000-0000-0000-0000-000000000000', ${lit(u.id)}, 'authenticated', 'authenticated', ${lit(u.email)}, crypt(${lit(DEMO_PASSWORD)}, gen_salt('bf')), now(), '{"provider":"email","providers":["email"]}', ${lit(meta)}::jsonb, now(), now(), '', '', '', '')
-on conflict (id) do nothing;
+select '00000000-0000-0000-0000-000000000000', ${lit(u.id)}, 'authenticated', 'authenticated', ${lit(u.email)}, crypt(${lit(DEMO_PASSWORD)}, gen_salt('bf')), now(), '{"provider":"email","providers":["email"]}', ${lit(meta)}::jsonb, now(), now(), '', '', '', ''
+where not exists (select 1 from auth.users where id = ${lit(u.id)} or email = ${lit(u.email)});
 insert into auth.identities (id, user_id, provider_id, identity_data, provider, last_sign_in_at, created_at, updated_at)
-values (gen_random_uuid(), ${lit(u.id)}, ${lit(u.id)}, jsonb_build_object('sub', ${lit(u.id)}, 'email', ${lit(u.email)}), 'email', now(), now(), now())
+select gen_random_uuid(), ${lit(u.id)}, ${lit(u.id)}, jsonb_build_object('sub', ${lit(u.id)}, 'email', ${lit(u.email)}), 'email', now(), now(), now()
+where exists (select 1 from auth.users where id = ${lit(u.id)})
 on conflict do nothing;
 `
 }
-sql += `\n-- 2) Roles are assigned here by the database owner (never by the client)\n`
-for (const u of d.users) sql += `update public.profiles set role = ${lit(u.role)}, is_demo = true where id = ${lit(u.id)};\n`
+sql += `\n-- 2) Roles and public landlord contact are assigned here by the database owner (never by the client)\n`
+for (const u of d.users) sql += `update public.profiles set role = ${lit(u.role)}, is_demo = true, public_phone = ${lit(u.public_phone)}, public_email = ${lit(u.public_email)} where id = ${lit(u.id)};\n`
 
 sql += '\n-- 3) Listings and operations data\n'
-sql += insert('properties', d.properties, ['id', 'landlord_id', 'name', 'address', 'city', 'description', 'contact_phone', 'contact_email', 'amenities', 'house_rules', 'status', 'is_demo', 'created_at'])
+sql += insert('properties', d.properties, ['id', 'landlord_id', 'name', 'address', 'city', 'description', 'amenities', 'house_rules', 'status', 'is_demo', 'created_at'])
 sql += insert('property_images', d.property_images, ['id', 'property_id', 'url', 'sort_order'])
 sql += insert('rooms', d.rooms, ['id', 'property_id', 'room_number', 'room_type', 'monthly_rent', 'capacity', 'occupied', 'held', 'description'])
 sql += insert('reservations', d.reservations, ['id', 'tenant_id', 'room_id', 'property_id', 'move_in_date', 'contact_phone', 'message', 'status', 'landlord_remarks', 'created_at'])

@@ -8,7 +8,7 @@ import { Field, Spinner, Img, PageLoader } from '../../components/ui'
 import { Logo } from '../../components/Logo'
 import { IS_DEMO } from '../../lib/config'
 import { isEmail, isPHMobile, normalizePHMobile, passwordIssue } from '../../lib/validation'
-import { DEMO_PASSWORD } from '../../services/demoData'
+import { DEMO_PASSWORD, DEMO_ACCOUNTS } from '../../services/demoData'
 
 function Shell({ title, subtitle, children, footer }) {
   return (
@@ -55,10 +55,11 @@ const SubmitButton = ({ busy, children }) => (
 )
 const Alert = ({ children }) => <p className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700" role="alert">{children}</p>
 
-const DEMO_ACCOUNTS = [
-  ['Tenant', 'tenant@demo.boardinghub.ph'],
-  ['Landlord', 'landlord@demo.boardinghub.ph'],
-  ['Admin', 'admin@demo.boardinghub.ph'],
+// Local demo mode only (the panel is hidden when Supabase is connected).
+const DEMO_LOGINS = [
+  ['Tenant 1', DEMO_ACCOUNTS.tenant1], ['Tenant 2', DEMO_ACCOUNTS.tenant2],
+  ['Dapitan landlord', DEMO_ACCOUNTS.dapitanLandlord], ['Dipolog landlord', DEMO_ACCOUNTS.dipologLandlord],
+  ['Admin', DEMO_ACCOUNTS.admin],
 ]
 
 export function Login() {
@@ -97,8 +98,8 @@ export function Login() {
         <div className="mt-6 rounded-2xl border border-dashed border-brand-600/40 bg-brand-50/60 p-4">
           <p className="text-xs font-bold text-brand-900">Fictional demo accounts</p>
           <p className="mt-1 text-xs text-slate-600">Password: <code className="font-semibold">{DEMO_PASSWORD}</code></p>
-          <div className="mt-3 grid grid-cols-3 gap-2">
-            {DEMO_ACCOUNTS.map(([label, email]) => (
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            {DEMO_LOGINS.map(([label, email]) => (
               <button key={email} type="button" className="btn btn-secondary btn-sm" onClick={() => { setError(''); setForm({ email, password: DEMO_PASSWORD }) }}>{label}</button>
             ))}
           </div>
